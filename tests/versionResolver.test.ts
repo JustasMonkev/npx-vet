@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import semver from "semver";
 import type { Packument, ParsedPackageSpec } from "../src/types/reportSchema.ts";
 import { resolveVersions } from "../src/core/versionResolver.ts";
 
@@ -105,6 +106,33 @@ describe("resolveVersions", () => {
 
     expect(resolved.previousVersion).toBe("1.0.0");
   });
+
+  it("uses build-metadata ordering and keeps the first raw key on a comparator tie", () => {
+    const resolved = resolveVersions({
+      name: "demo",
+      "dist-tags": { latest: "2.0.0" },
+      versions: {
+        "1.0.0+build.2": manifest("1.0.0+build.2"),
+        "v1.0.0+build.10": manifest("v1.0.0+build.10"),
+        "1.0.0+build.10": manifest("1.0.0+build.10"),
+        "2.0.0": manifest("2.0.0")
+      }
+    }, spec("demo", "tag", "latest"));
+
+    expect(resolved.previousVersion).toBe("v1.0.0+build.10");
+  });
+
+  it("preserves semver sort order for equivalent numeric build spellings", () => {
+    const earlier = ["1.0.0+1.a", "1.0.0+01.x", "1.0.0+1.z"];
+    const latest = "2.0.0";
+    const resolved = resolveVersions({
+      name: "demo",
+      "dist-tags": { latest },
+      versions: Object.fromEntries([...earlier, latest].map((version) => [version, manifest(version)]))
+    }, spec("demo", "tag", "latest"));
+
+    expect(resolved.previousVersion).toBe(semver.rsort(earlier)[0]);
+  });
 });
 
 function packument(): Packument {
@@ -133,7 +161,7 @@ function manifest(version: string) {
   };
 }
 
-function spec(raw: string, type: string, fetchSpec: string): ParsedPackageSpec {
+function spec(raw: string, type: ParsedPackageSpec["type"], fetchSpec: string): ParsedPackageSpec {
   return {
     raw,
     name: "demo",

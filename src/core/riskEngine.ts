@@ -29,8 +29,14 @@ const FLAG_SCORE: Record<Exclude<RiskLevel, "unknown">, number> = {
 
 export function evaluateRisk(input: RiskInput): RiskResult {
   const flags: RiskFlag[] = [];
-  const addFlag = (id: string, level: RiskFlag["level"], message: string) => {
-    flags.push({ id, level, message });
+  let level: RiskFlag["level"] = "low";
+  let score = 0;
+  const addFlag = (id: string, flagLevel: RiskFlag["level"], message: string) => {
+    flags.push({ id, level: flagLevel, message });
+    score += FLAG_SCORE[flagLevel];
+    if (flagLevel === "high" || (flagLevel === "medium" && level === "low")) {
+      level = flagLevel;
+    }
   };
 
   if (input.typosquat) {
@@ -98,9 +104,11 @@ export function evaluateRisk(input: RiskInput): RiskResult {
     addFlag("NEW_NATIVE_OR_BINARY_FILE", "high", "Diff includes native or binary-looking files");
   }
 
-  const addedDependencies = input.diff.dependencyChanges.filter(({ type }) => type === "added");
-  if (addedDependencies.length >= 5) {
-    addFlag("DEPENDENCY_SPIKE", "medium", `Selected version adds ${addedDependencies.length} dependencies`);
+  const addedDependencies = input.diff.dependencyChanges.reduce(
+    (count, change) => count + (change.type === "added" ? 1 : 0), 0
+  );
+  if (addedDependencies >= 5) {
+    addFlag("DEPENDENCY_SPIKE", "medium", `Selected version adds ${addedDependencies} dependencies`);
   }
 
   if (input.diff.unavailableReason) {
@@ -115,12 +123,7 @@ export function evaluateRisk(input: RiskInput): RiskResult {
     addFlag("NO_REGISTRY_SIGNATURE", "low", "Selected version does not expose npm registry signature metadata");
   }
 
-  const score = flags.reduce((sum, flag) => sum + FLAG_SCORE[flag.level], 0);
-  return {
-    level: riskLevelFromFlags(flags),
-    score,
-    flags
-  };
+  return { level, score, flags };
 }
 
 function typosquatMessage(packageName: string, match: TyposquatMatch): string {
@@ -129,18 +132,6 @@ function typosquatMessage(packageName: string, match: TyposquatMatch): string {
   }
 
   return `Package name "${packageName}" is ${match.distance} edit${match.distance === 1 ? "" : "s"} away from popular package "${match.target}"; verify you requested the intended package`;
-}
-
-function riskLevelFromFlags(flags: RiskFlag[]): RiskLevel {
-  if (flags.some((flag) => flag.level === "high")) {
-    return "high";
-  }
-
-  if (flags.some((flag) => flag.level === "medium")) {
-    return "medium";
-  }
-
-  return "low";
 }
 
 function artifactJumped(previousManifest: PackageManifest | null, selectedManifest: PackageManifest): boolean {
@@ -158,7 +149,7 @@ function artifactJumped(previousManifest: PackageManifest | null, selectedManife
 }
 
 function daysSince(date: string): number {
-  return daysBetween(date, new Date().toISOString());
+  return (Date.now() - Date.parse(date)) / 86_400_000;
 }
 
 function daysBetween(start: string, end: string): number {

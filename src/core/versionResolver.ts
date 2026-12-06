@@ -9,8 +9,12 @@ export interface ResolvedVersions {
 
 export function resolveVersions(packument: Packument, spec: ParsedPackageSpec): ResolvedVersions {
   const distTags = packument["dist-tags"] ?? {};
-  const versions = Object.keys(packument.versions ?? {}).filter((version) => semver.valid(version));
-  const latestVersion = hasOwn(distTags, "latest")
+  const versions = new Map<string, semver.SemVer>();
+  for (const key of Object.keys(packument.versions ?? {})) {
+    const version = semver.parse(key);
+    if (version) versions.set(key, version);
+  }
+  const latestVersion = Object.hasOwn(distTags, "latest")
     ? validateResolvedVersion(packument.name, distTags.latest, versions, "dist-tag latest")
     : null;
   const selectedVersion = resolveSelectedVersion(spec, distTags, versions, latestVersion);
@@ -26,10 +30,10 @@ export function resolveVersions(packument: Packument, spec: ParsedPackageSpec): 
 function resolveSelectedVersion(
   spec: ParsedPackageSpec,
   distTags: Record<string, string>,
-  versions: string[],
+  versions: Map<string, semver.SemVer>,
   latestVersion: string | null
 ): string {
-  if (versions.length === 0) {
+  if (versions.size === 0) {
     throw new Error(`Package has no semver versions: ${spec.name}`);
   }
 
@@ -38,7 +42,7 @@ function resolveSelectedVersion(
   }
 
   if (spec.type === "tag" && spec.fetchSpec) {
-    if (!hasOwn(distTags, spec.fetchSpec)) {
+    if (!Object.hasOwn(distTags, spec.fetchSpec)) {
       throw new Error(`Package ${spec.name} has no dist-tag named ${spec.fetchSpec}`);
     }
     const tagged = distTags[spec.fetchSpec];
@@ -46,79 +50,68 @@ function resolveSelectedVersion(
   }
 
   if (spec.type === "range" && spec.fetchSpec) {
-    const matching = semver.maxSatisfying(versions, spec.fetchSpec, { includePrerelease: false });
+    const matching = semver.maxSatisfying([...versions.keys()], spec.fetchSpec, { includePrerelease: false });
     if (!matching) {
       throw new Error(`Package ${spec.name} has no version matching ${spec.fetchSpec}`);
     }
     return matching;
   }
 
-  if (latestVersion) {
-    return latestVersion;
-  }
-
-  const highest = semver.rsort(versions)[0];
-  if (!highest) {
-    throw new Error(`Package has no resolvable version: ${spec.name}`);
-  }
-  return highest;
+  return latestVersion ?? semver.rsort([...versions.keys()])[0];
 }
 
-function resolveExactVersion(spec: ParsedPackageSpec, versions: string[]): string {
-  if (spec.fetchSpec && versions.includes(spec.fetchSpec)) {
+function resolveExactVersion(spec: ParsedPackageSpec, versions: Map<string, semver.SemVer>): string {
+  if (spec.fetchSpec && versions.has(spec.fetchSpec)) {
     return spec.fetchSpec;
   }
 
   const normalizedVersion = spec.fetchSpec && canNormalizeExactVersion(spec.fetchSpec)
     ? semver.clean(spec.fetchSpec)
     : null;
-  if (normalizedVersion && versions.includes(normalizedVersion)) {
+  if (normalizedVersion && versions.has(normalizedVersion)) {
     return normalizedVersion;
   }
 
   throw new Error(`Package ${spec.name} has no version ${spec.fetchSpec}`);
 }
 
-function validateResolvedVersion(packageName: string, version: string, versions: string[], source: string): string {
+function validateResolvedVersion(packageName: string, version: string, versions: Map<string, semver.SemVer>, source: string): string {
+  if (versions.has(version)) {
+    return version;
+  }
+
   if (!semver.valid(version)) {
     throw new Error(`Package ${packageName} ${source} points to invalid semver version ${version}`);
   }
 
-  if (!versions.includes(version)) {
-    throw new Error(`Package ${packageName} ${source} points to unavailable version ${version}`);
-  }
-
-  return version;
+  throw new Error(`Package ${packageName} ${source} points to unavailable version ${version}`);
 }
 
 function canNormalizeExactVersion(version: string): boolean {
   return /^[v=]\d/.test(version) && !version.includes("+");
 }
 
-function hasOwn<T extends object, K extends PropertyKey>(object: T, key: K): object is T & Record<K, string> {
-  return Object.prototype.hasOwnProperty.call(object, key);
-}
-
-function resolvePreviousVersion(packument: Packument, selectedVersion: string, versions: string[]): string | null {
+function resolvePreviousVersion(
+  packument: Packument,
+  selectedVersion: string,
+  versions: Map<string, semver.SemVer>
+): string | null {
+  const selected = new semver.SemVer(selectedVersion);
   const selectedPublishTime = packument.time?.[selectedVersion];
-  const selectedIsPrerelease = semver.prerelease(selectedVersion) !== null;
+  let selectedTimestamp: number | undefined;
+  const eligible: [string, semver.SemVer][] = [];
+  for (const entry of versions) {
+    const [key, version] = entry;
+    if (version.compare(selected) >= 0 || (!selected.prerelease.length && version.prerelease.length)) continue;
 
-  const candidates = versions.filter((candidate) => {
-    if (candidate === selectedVersion || !semver.lt(candidate, selectedVersion)) {
-      return false;
+    const published = packument.time?.[key];
+    if (selectedPublishTime && published) {
+      const timestamp = Date.parse(published);
+      selectedTimestamp ??= Date.parse(selectedPublishTime);
+      if (!(timestamp < selectedTimestamp)) continue;
     }
-
-    if (!selectedIsPrerelease && semver.prerelease(candidate) !== null) {
-      return false;
-    }
-
-    const candidatePublishTime = packument.time?.[candidate];
-    if (selectedPublishTime && candidatePublishTime) {
-      return Date.parse(candidatePublishTime) < Date.parse(selectedPublishTime);
-    }
-
-    return true;
-  });
-
-  return semver.rsort(candidates)[0] ?? null;
+    eligible.push(entry);
+  }
+  eligible.sort(([, a], [, b]) => semver.compareBuild(b, a));
+  return eligible[0]?.[0] ?? null;
 }

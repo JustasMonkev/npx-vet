@@ -27,35 +27,15 @@ export function evaluateHumanPolicy(options: {
   yes: boolean;
 }): HumanPolicyDecision {
   const { report, policy, allowRisk, yes } = options;
-  const allow = (): HumanPolicyDecision => ({
-    allowedToPrompt: true,
-    autoApproved: yes && report.risk.level === "low",
-    blocked: false,
-    reason: null
-  });
-  const block = (reason: string): HumanPolicyDecision => ({
-    allowedToPrompt: false,
-    autoApproved: false,
-    blocked: true,
-    reason
-  });
+  const { level } = report.risk;
+  let reason: string | null = null;
 
-  if (policy === "off") {
-    return allow();
+  if (policy !== "off" && level === "high" && allowRisk !== "high") {
+    reason = "High-risk package execution requires --allow-risk=high";
+  } else if (policy === "strict" && level === "medium" && allowRisk !== "medium" && allowRisk !== "high") {
+    reason = "Strict policy blocks medium-risk package execution unless --allow-risk=medium is passed";
   }
 
-  if (report.risk.level === "high" && allowRisk !== "high") {
-    return block("High-risk package execution requires --allow-risk=high");
-  }
-
-  if (
-    policy === "strict"
-    && report.risk.level === "medium"
-    && allowRisk !== "medium"
-    && allowRisk !== "high"
-  ) {
-    return block("Strict policy blocks medium-risk package execution unless --allow-risk=medium is passed");
-  }
-
-  return allow();
+  const blocked = reason !== null;
+  return { allowedToPrompt: !blocked, autoApproved: !blocked && yes && level === "low", blocked, reason };
 }

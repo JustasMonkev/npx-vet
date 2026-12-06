@@ -1,13 +1,11 @@
 #!/usr/bin/env node
-import confirmPrompt from "@inquirer/confirm";
 import { Command, CommanderError, Option } from "commander";
 import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { formatCommandForDisplay } from "../core/commandDisplay.ts";
-import { runDelegatedCommand as runDelegatedCommandImpl } from "../core/executor.ts";
-import { renderHumanReport as renderHumanReportImpl } from "../core/humanRenderer.ts";
-import { inspectPackage as inspectPackageImpl } from "../core/inspector.ts";
+import { renderHumanReport } from "../core/humanRenderer.ts";
+import type { inspectPackage } from "../core/inspector.ts";
 import { evaluateHumanPolicy, shouldFailInspection, type FailOn, type HumanPolicy } from "../core/policy.ts";
 import { DEFAULT_REGISTRY } from "../core/registryClient.ts";
 import type { PackageReport, RiskLevel } from "../types/reportSchema.ts";
@@ -33,7 +31,7 @@ interface InspectCommandOptions {
 
 interface CliRuntime {
   confirm(options: { message: string; default: boolean }): Promise<boolean>;
-  inspectPackage: typeof inspectPackageImpl;
+  inspectPackage: typeof inspectPackage;
   renderHumanReport(report: PackageReport): string;
   runDelegatedCommand(command: string[]): Promise<number>;
 }
@@ -62,10 +60,16 @@ const defaultOutput: Output = {
 };
 
 const defaultRuntime: CliRuntime = {
-  confirm: confirmPrompt,
-  inspectPackage: inspectPackageImpl,
-  renderHumanReport: renderHumanReportImpl,
-  runDelegatedCommand: runDelegatedCommandImpl
+  async confirm(options) {
+    return (await import("@inquirer/confirm")).default(options);
+  },
+  async inspectPackage(spec, options) {
+    return (await import("../core/inspector.ts")).inspectPackage(spec, options);
+  },
+  renderHumanReport,
+  async runDelegatedCommand(command) {
+    return (await import("../core/executor.ts")).runDelegatedCommand(command);
+  }
 };
 
 export async function main(argv = process.argv.slice(2), output = defaultOutput, runtime = defaultRuntime): Promise<number> {
@@ -171,6 +175,13 @@ async function runRootCommand(options: RootRunOptions, output: Output, runtime: 
     return 2;
   }
 
+  const { delegatedCommand } = report.execution;
+  const separator = delegatedCommand.indexOf("--", 4); // Skip a possible --registry value.
+  if (separator === -1 || !delegatedCommand[separator + 1]) {
+    output.writeErr("\nBlocked: could not select an executable bin from the package's declared bins.\n");
+    return 2;
+  }
+
   const decision = evaluateHumanPolicy({
     report,
     policy: options.policy,
@@ -189,7 +200,6 @@ async function runRootCommand(options: RootRunOptions, output: Output, runtime: 
     return 0;
   }
 
-  const { delegatedCommand } = report.execution;
   const approved = decision.autoApproved || await runtime.confirm({
     message: `Proceed with ${formatCommandForDisplay(delegatedCommand)}?`,
     default: false

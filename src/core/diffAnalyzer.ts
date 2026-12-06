@@ -14,16 +14,7 @@ const LIFECYCLE_SCRIPT_NAMES = new Set([
   "postprepare"
 ]);
 
-const NATIVE_OR_BINARY_EXTENSIONS = [
-  ".node",
-  ".dll",
-  ".dylib",
-  ".so",
-  ".exe",
-  ".wasm",
-  ".jar",
-  ".bin"
-];
+const NATIVE_OR_BINARY_EXTENSIONS = [".node", ".dll", ".dylib", ".so", ".exe", ".wasm", ".jar", ".bin"];
 
 export interface DiffInput {
   packageName: string;
@@ -35,27 +26,32 @@ export interface DiffInput {
 }
 
 export async function analyzeDiff(input: DiffInput): Promise<DiffSummary> {
-  const manifestDiff = compareManifests(input.previousManifest, input.selectedManifest);
+  const { packageName, previousVersion, selectedVersion, previousManifest, selectedManifest, registry } = input;
+  const summary: DiffSummary = {
+    comparedFrom: previousVersion && previousManifest ? previousVersion : null,
+    comparedTo: selectedVersion,
+    filesAdded: [],
+    filesRemoved: [],
+    filesChanged: [],
+    binaryFiles: [],
+    ...compareManifests(previousManifest, selectedManifest),
+    unavailableReason: null
+  };
 
-  if (!input.previousVersion || !input.previousManifest) {
-    return buildDiffSummary(
-      null,
-      input.selectedVersion,
-      manifestDiff,
-      emptyFileDiff(),
-      "No previous version exists for comparison"
-    );
+  if (!summary.comparedFrom) {
+    summary.unavailableReason = "No previous version exists for comparison";
+    return summary;
   }
 
   try {
     const args = [
       "diff",
-      `--diff=${input.packageName}@${input.previousVersion}`,
-      `--diff=${input.packageName}@${input.selectedVersion}`
+      `--diff=${packageName}@${summary.comparedFrom}`,
+      `--diff=${packageName}@${selectedVersion}`
     ];
 
-    if (input.registry) {
-      args.push("--registry", input.registry);
+    if (registry) {
+      args.push("--registry", registry);
     }
 
     const result = await execa("npm", args, {
@@ -63,16 +59,15 @@ export async function analyzeDiff(input: DiffInput): Promise<DiffSummary> {
       timeout: 120_000
     });
 
-    if (result.exitCode !== 0) {
-      return unavailableDiff(input, manifestDiff, result.stderr || result.stdout || "npm diff failed");
+    if (result.exitCode === 0) {
+      Object.assign(summary, parseNpmDiffOutput(result.stdout));
+    } else {
+      summary.unavailableReason = result.stderr || result.stdout || "npm diff failed";
     }
-
-    const parsed = parseNpmDiffOutput(result.stdout);
-
-    return buildDiffSummary(input.previousVersion, input.selectedVersion, manifestDiff, parsed, null);
   } catch (error) {
-    return unavailableDiff(input, manifestDiff, error instanceof Error ? error.message : String(error));
+    summary.unavailableReason = error instanceof Error ? error.message : String(error);
   }
+  return summary;
 }
 
 export function hasNativeOrBinaryFile(diff: DiffSummary): boolean {
@@ -86,61 +81,37 @@ export function hasNativeOrBinaryFile(diff: DiffSummary): boolean {
   });
 }
 
-function parseNpmDiffOutput(output: string): Pick<DiffSummary, "filesAdded" | "filesRemoved" | "filesChanged" | "binaryFiles"> {
-  const entries: Array<{ file: string; status: "added" | "removed" | "changed" }> = [];
+function parseNpmDiffOutput(output: string) {
+  const filesAdded = new Set<string>();
+  const filesRemoved = new Set<string>();
+  const filesChanged = new Set<string>();
   const binaryFiles = new Set<string>();
-  let current: { file: string; status: "added" | "removed" | "changed" } | null = null;
+  let currentPath = "";
+  let currentGroup = filesChanged;
 
   for (const line of output.split("\n")) {
-    const changedPath = parseDiffGitLine(line);
-    if (changedPath !== null) {
-      if (current) {
-        entries.push(current);
+    const path = parseDiffGitLine(line);
+    if (path !== null) {
+      if (currentPath) {
+        currentGroup.add(currentPath);
       }
-      current = {
-        file: changedPath,
-        status: "changed"
-      };
+      currentPath = path;
+      currentGroup = filesChanged;
       continue;
     }
 
     const binaryPath = parseBinaryFilesLine(line);
     if (binaryPath) {
       binaryFiles.add(binaryPath);
-      continue;
-    }
-
-    if (!current) {
-      continue;
-    }
-
-    if (line.startsWith("new file mode")) {
-      current.status = "added";
+    } else if (line.startsWith("new file mode")) {
+      currentGroup = filesAdded;
     } else if (line.startsWith("deleted file mode")) {
-      current.status = "removed";
+      currentGroup = filesRemoved;
     }
   }
 
-  if (current) {
-    entries.push(current);
-  }
-
-  const filesAdded = new Set<string>();
-  const filesRemoved = new Set<string>();
-  const filesChanged = new Set<string>();
-
-  for (const entry of entries) {
-    if (!entry.file) {
-      continue;
-    }
-
-    if (entry.status === "added") {
-      filesAdded.add(entry.file);
-    } else if (entry.status === "removed") {
-      filesRemoved.add(entry.file);
-    } else {
-      filesChanged.add(entry.file);
-    }
+  if (currentPath) {
+    currentGroup.add(currentPath);
   }
 
   return {
@@ -158,11 +129,7 @@ function parseDiffGitLine(line: string): string | null {
   }
 
   const quoted = /^diff --git ("(?:\\.|[^"])+") ("(?:\\.|[^"])+")$/.exec(line);
-  if (!quoted) {
-    return null;
-  }
-
-  return parseDiffPath(quoted[2]);
+  return quoted ? parseDiffPath(quoted[2]) : null;
 }
 
 function parseBinaryFilesLine(line: string): string | null {
@@ -171,13 +138,13 @@ function parseBinaryFilesLine(line: string): string | null {
     return null;
   }
 
-  const before = parseDiffPath(match[1] ?? "");
-  const after = parseDiffPath(match[2] ?? "");
-  return after !== "/dev/null" ? after : before;
+  const after = parseDiffPath(match[2]);
+  return after === "/dev/null" ? parseDiffPath(match[1]) : after;
 }
 
 function parseDiffPath(value: string): string {
-  return stripDiffPrefix(value.startsWith("\"") ? decodeGitPath(value) : value);
+  const path = value.startsWith("\"") ? decodeGitPath(value) : value;
+  return path.replace(/^[ab]\//, "");
 }
 
 function decodeGitPath(value: string): string {
@@ -188,57 +155,15 @@ function decodeGitPath(value: string): string {
   }
 }
 
-function stripDiffPrefix(path: string): string {
-  return path.replace(/^[ab]\//, "");
-}
-
-function unavailableDiff(
-  input: DiffInput,
-  manifestDiff: Pick<DiffSummary, "newBins" | "newLifecycleScripts" | "dependencyChanges">,
-  reason: string
-): DiffSummary {
-  return buildDiffSummary(input.previousVersion, input.selectedVersion, manifestDiff, emptyFileDiff(), reason);
-}
-
-function buildDiffSummary(
-  comparedFrom: string | null,
-  comparedTo: string,
-  manifestDiff: Pick<DiffSummary, "newBins" | "newLifecycleScripts" | "dependencyChanges">,
-  fileDiff: Pick<DiffSummary, "filesAdded" | "filesRemoved" | "filesChanged" | "binaryFiles">,
-  unavailableReason: string | null
-): DiffSummary {
-  return {
-    comparedFrom,
-    comparedTo,
-    ...fileDiff,
-    ...manifestDiff,
-    unavailableReason
-  };
-}
-
-function emptyFileDiff(): Pick<DiffSummary, "filesAdded" | "filesRemoved" | "filesChanged" | "binaryFiles"> {
-  return {
-    filesAdded: [],
-    filesRemoved: [],
-    filesChanged: [],
-    binaryFiles: []
-  };
-}
-
-function compareManifests(
-  previousManifest: PackageManifest | null,
-  selectedManifest: PackageManifest
-): Pick<DiffSummary, "newBins" | "newLifecycleScripts" | "dependencyChanges"> {
+function compareManifests(previousManifest: PackageManifest | null, selectedManifest: PackageManifest) {
   const previousBins = new Set(binNames(previousManifest));
-  const selectedBins = binNames(selectedManifest);
   const previousScripts = previousManifest?.scripts ?? {};
   const selectedScripts = selectedManifest.scripts ?? {};
 
   return {
-    newBins: selectedBins.filter((bin) => !previousBins.has(bin)),
-    newLifecycleScripts: Object.keys(selectedScripts).filter((scriptName) => {
-      return LIFECYCLE_SCRIPT_NAMES.has(scriptName) && previousScripts[scriptName] !== selectedScripts[scriptName];
-    }),
+    newBins: binNames(selectedManifest).filter((bin) => !previousBins.has(bin)),
+    newLifecycleScripts: Object.keys(selectedScripts).filter((name) =>
+      LIFECYCLE_SCRIPT_NAMES.has(name) && previousScripts[name] !== selectedScripts[name]),
     dependencyChanges: compareDependencies(previousManifest, selectedManifest)
   };
 }
@@ -253,8 +178,8 @@ function compareDependencies(
   const changes: DependencyChange[] = [];
 
   for (const name of [...names].sort()) {
-    const previousRange = previous[name] ?? null;
-    const selectedRange = selected[name] ?? null;
+    const previousRange = Object.hasOwn(previous, name) ? previous[name] ?? null : null;
+    const selectedRange = Object.hasOwn(selected, name) ? selected[name] ?? null : null;
     if (previousRange === selectedRange) {
       continue;
     }
@@ -272,9 +197,9 @@ function compareDependencies(
 
 function collectDependencies(manifest: PackageManifest | null): Record<string, string> {
   return {
-    ...(manifest?.dependencies ?? {}),
-    ...(manifest?.optionalDependencies ?? {}),
-    ...(manifest?.peerDependencies ?? {})
+    ...manifest?.dependencies,
+    ...manifest?.optionalDependencies,
+    ...manifest?.peerDependencies
   };
 }
 
