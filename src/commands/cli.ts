@@ -47,8 +47,7 @@ interface RootRunOptions {
 }
 
 const CLI_NAME = "npx-vet";
-// ponytail: single source of truth; ../../package.json resolves from both src/commands and dist/commands
-const CLI_VERSION = createRequire(import.meta.url)("../../package.json").version as string;
+const CLI_VERSION: string = createRequire(import.meta.url)("../../package.json").version;
 
 const defaultOutput: Output = {
   writeOut(message: string) {
