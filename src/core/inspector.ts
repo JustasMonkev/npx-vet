@@ -15,33 +15,33 @@ export interface InspectOptions {
 
 export async function inspectPackage(rawSpec: string, options: InspectOptions = {}): Promise<PackageReport> {
   const parsed = parsePackageSpec(rawSpec);
-  const evidence = await fetchRegistryEvidence(parsed, {
+  const { packument, registry, fetchedAt, downloadsLastWeek } = await fetchRegistryEvidence(parsed, {
     registry: options.registry
   });
-  const registry = evidence.registry;
   const targetArgs = options.targetArgs ?? [];
-  const versions = resolveVersions(evidence.packument, parsed);
-  const selectedManifest = getManifest(evidence.packument, versions.selectedVersion);
-  const previousManifest = versions.previousVersion ? getManifest(evidence.packument, versions.previousVersion) : null;
+  const { selectedVersion, latestVersion, previousVersion } = resolveVersions(packument, parsed);
+  const selectedManifest = getManifest(packument, selectedVersion);
+  const previousManifest = previousVersion ? getManifest(packument, previousVersion) : null;
   const selectedDist = selectedManifest.dist;
   const previousDist = previousManifest?.dist;
   const diff = await analyzeDiff({
     packageName: parsed.name,
-    previousVersion: versions.previousVersion,
-    selectedVersion: versions.selectedVersion,
+    previousVersion,
+    selectedVersion,
     previousManifest,
     selectedManifest,
     registry
   });
 
   const repository = stringifyRepository(selectedManifest.repository);
-  const time = evidence.packument.time ?? {};
-  const publishTime = time[versions.selectedVersion] ?? "";
-  const previousPublishTime = versions.previousVersion ? time[versions.previousVersion] ?? null : null;
+  const time = packument.time ?? {};
+  const publishTime = time[selectedVersion] ?? "";
+  const previousPublishTime = previousVersion ? time[previousVersion] ?? null : null;
   const signature = selectedDist?.signatures?.[0] ?? null;
+  const signaturePresent = Boolean(signature);
   const delegatedCommand = buildNpmExecCommand({
     packageName: parsed.name,
-    selectedVersion: versions.selectedVersion,
+    selectedVersion,
     selectedManifest,
     targetArgs,
     registry
@@ -52,11 +52,11 @@ export async function inspectPackage(rawSpec: string, options: InspectOptions = 
     selectedManifest,
     previousManifest,
     diff,
-    downloadsLastWeek: evidence.downloadsLastWeek,
+    downloadsLastWeek,
     publishTime,
     previousPublishTime,
     repository,
-    signaturePresent: Boolean(signature)
+    signaturePresent
   });
 
   const report: PackageReport = {
@@ -64,26 +64,28 @@ export async function inspectPackage(rawSpec: string, options: InspectOptions = 
     package: {
       name: parsed.name,
       requested: rawSpec,
-      selectedVersion: versions.selectedVersion,
-      latestVersion: versions.latestVersion,
-      previousVersion: versions.previousVersion,
-      distTags: evidence.packument["dist-tags"] ?? {}
+      selectedVersion,
+      latestVersion,
+      previousVersion,
+      distTags: packument["dist-tags"] ?? {}
     },
     registry: {
-      source: evidence.registry,
-      fetchedAt: evidence.fetchedAt
+      source: registry,
+      fetchedAt
     },
     metadata: {
-      description: selectedManifest.description ?? evidence.packument.description ?? "",
+      description: selectedManifest.description ?? packument.description ?? "",
       homepage: selectedManifest.homepage ?? "",
       repository,
       license: selectedManifest.license ?? "",
       deprecated: Boolean(selectedManifest.deprecated),
-      maintainers: normalizePeople(selectedManifest.maintainers ?? evidence.packument.maintainers ?? []),
+      maintainers: (selectedManifest.maintainers ?? packument.maintainers ?? [])
+        .map(normalizePerson)
+        .filter((person): person is string => Boolean(person)),
       publisher: normalizePerson(selectedManifest._npmUser ?? null),
       publishTime,
       previousPublishTime,
-      downloadsLastWeek: evidence.downloadsLastWeek
+      downloadsLastWeek
     },
     artifact: {
       integrity: selectedDist?.integrity ?? "",
@@ -95,7 +97,7 @@ export async function inspectPackage(rawSpec: string, options: InspectOptions = 
       bins: binNames(selectedManifest),
       lifecycleScripts: lifecycleScriptNames(selectedManifest),
       signature: {
-        present: Boolean(signature),
+        present: signaturePresent,
         keyId: signature?.keyid ?? null
       },
       provenance: {
@@ -116,15 +118,7 @@ export async function inspectPackage(rawSpec: string, options: InspectOptions = 
 }
 
 function stringifyRepository(repository: PackageManifest["repository"]): string {
-  if (!repository) {
-    return "";
-  }
-
-  return typeof repository === "string" ? repository : repository.url ?? "";
-}
-
-function normalizePeople(people: NonNullable<PackageManifest["maintainers"]>): string[] {
-  return people.map((person) => normalizePerson(person)).filter((person): person is string => Boolean(person));
+  return typeof repository === "string" ? repository : repository?.url ?? "";
 }
 
 function normalizePerson(person: PackageManifest["_npmUser"] | null): string | null {

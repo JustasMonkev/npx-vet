@@ -129,6 +129,45 @@ describe("findTyposquatCandidate", () => {
       distance: 1
     });
   });
+
+  it("preserves precedence and length bounds for bundled scoped names", () => {
+    expect(findTyposquatCandidate("babel-core")).toBeNull();
+    expect(findTyposquatCandidate("babelcore")).toEqual({
+      target: "@babel/core",
+      reason: "scope-confusion",
+      distance: 0
+    });
+    expect(findTyposquatCandidate("types-no")).toBeNull();
+    expect(findTyposquatCandidate("babelhelper-plugin-uti")).toEqual({
+      target: "@babel/helper-plugin-utils",
+      reason: "edit-distance",
+      distance: 2
+    });
+  });
+
+  it("observes caller-supplied list changes between searches", () => {
+    const packages = ["aa-pkg", "ab-pkg"];
+    expect(findTyposquatCandidate("ac-pkg", packages)?.target).toBe("aa-pkg");
+    packages.reverse();
+    expect(findTyposquatCandidate("ac-pkg", packages)?.target).toBe("ab-pkg");
+  });
+
+  it("uses the caller's iterator rather than array indexes", () => {
+    class CustomOrder extends Array<string> {
+      override [Symbol.iterator]() {
+        return ["ab-pkg", "@scope/name"][Symbol.iterator]();
+      }
+    }
+
+    const packages = new CustomOrder("aa-pkg", "@array/name");
+    expect(findTyposquatCandidate("ab-pkg", packages)).toBeNull();
+    expect(findTyposquatCandidate("scope-name", packages)).toEqual({
+      target: "@scope/name",
+      reason: "scope-confusion",
+      distance: 0
+    });
+    expect(findTyposquatCandidate("ac-pkg", packages)?.target).toBe("ab-pkg");
+  });
 });
 
 describe("damerauLevenshtein", () => {
@@ -145,5 +184,11 @@ describe("damerauLevenshtein", () => {
   it("returns null when the distance exceeds the maximum", () => {
     expect(damerauLevenshtein("react", "eslint", 2)).toBeNull();
     expect(damerauLevenshtein("a", "b", 0)).toBeNull();
+  });
+
+  it("can transpose after a deletion shifts the alignment", () => {
+    expect(damerauLevenshtein("qba", "ab", 2)).toBe(2);
+    expect(damerauLevenshtein("ab", "qba", 2)).toBe(2);
+    expect(damerauLevenshtein("qba", "ab", 1)).toBeNull();
   });
 });

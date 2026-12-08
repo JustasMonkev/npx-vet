@@ -12,10 +12,7 @@ export interface BuildNpmExecCommandOptions {
 
 export function buildNpmExecCommand(options: BuildNpmExecCommandOptions): string[] {
   const binName = selectBinName(options.packageName, options.selectedManifest);
-  const command = [
-    "npm",
-    "exec"
-  ];
+  const command = ["npm", "exec"];
 
   if (options.registry) {
     command.push("--registry", options.registry);
@@ -27,11 +24,9 @@ export function buildNpmExecCommand(options: BuildNpmExecCommandOptions): string
     `${options.packageName}@${options.selectedVersion}`
   );
 
-  if (!binName) {
-    return command;
+  if (binName) {
+    command.push("--", binName, ...options.targetArgs);
   }
-
-  command.push("--", binName, ...options.targetArgs);
   return command;
 }
 
@@ -49,23 +44,24 @@ export async function runDelegatedCommand(command: string[]): Promise<number> {
 }
 
 function selectBinName(packageName: string, manifest: PackageManifest): string | null {
-  if (!manifest.bin) {
+  const { bin } = manifest;
+  if (!bin) {
     return null;
   }
 
-  if (typeof manifest.bin === "string") {
+  if (typeof bin === "string") {
     return unscopedPackageName(manifest.name);
   }
 
   const unscoped = unscopedPackageName(packageName);
-  if (manifest.bin[packageName]) {
+  if (Object.hasOwn(bin, packageName) && bin[packageName]) {
     return packageName;
   }
 
-  if (manifest.bin[unscoped]) {
+  if (Object.hasOwn(bin, unscoped) && bin[unscoped]) {
     return unscoped;
   }
 
-  const binNames = Object.keys(manifest.bin).sort();
+  const binNames = Object.keys(bin);
   return binNames.length === 1 ? binNames[0] : null;
 }

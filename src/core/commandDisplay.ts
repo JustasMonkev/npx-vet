@@ -13,7 +13,7 @@ export function formatCommandForDisplay(command: string[]): string {
 }
 
 function quoteShellToken(part: string): string {
-  if (part.length > 0 && SAFE_SHELL_TOKEN.test(part)) {
+  if (SAFE_SHELL_TOKEN.test(part)) {
     return part;
   }
 

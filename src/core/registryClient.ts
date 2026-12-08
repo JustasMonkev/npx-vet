@@ -1,4 +1,3 @@
-import pacote from "pacote";
 import type { Packument, PackageManifest, ParsedPackageSpec } from "../types/reportSchema.ts";
 
 export interface RegistryEvidence {
@@ -15,7 +14,7 @@ export async function fetchRegistryEvidence(
   options: { registry?: string } = {}
 ): Promise<RegistryEvidence> {
   const registry = options.registry ?? DEFAULT_REGISTRY;
-  // ponytail: fire both requests at once; downloads fetch is failure-tolerant, its result is discarded if the packument throws
+  const { default: pacote } = await import("pacote");
   const [packument, downloadsLastWeek] = await Promise.all([
     pacote.packument(spec.name, {
       fullMetadata: true,

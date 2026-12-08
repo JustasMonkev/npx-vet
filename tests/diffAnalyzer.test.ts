@@ -123,6 +123,20 @@ describe("diffAnalyzer", () => {
     expect(diff.filesAdded).toEqual(["native/add\ton.node"]);
     expect(hasNativeOrBinaryFile(diff)).toBe(true);
   });
+
+  it("only compares dependency ranges owned by each manifest", async () => {
+    const diff = await analyzeDiff({
+      packageName: "demo",
+      previousVersion: null,
+      selectedVersion: "2.0.0",
+      previousManifest: null,
+      selectedManifest: { ...manifest("2.0.0"), dependencies: { constructor: "^1.0.0" } }
+    });
+
+    expect(diff.dependencyChanges).toEqual([
+      { name: "constructor", previous: null, selected: "^1.0.0", type: "added" }
+    ]);
+  });
 });
 
 function manifest(version: string): PackageManifest {

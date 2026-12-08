@@ -66,12 +66,10 @@ function renderKeyValueTable(rows: TableRow[]): string[] {
 }
 
 function renderRiskFlagTable(flags: RiskFlag[]): string[] {
-  if (flags.length === 0) {
-    return renderTable(["Level", "Flag", "Message"], [["-", "none", "-"]], RISK_WIDTHS);
-  }
-
   const rows = flags.slice(0, 12).map((flag) => [flag.level, flag.id, flag.message]);
-  if (flags.length > rows.length) {
+  if (flags.length === 0) {
+    rows.push(["-", "none", "-"]);
+  } else if (flags.length > rows.length) {
     rows.push(["-", `${flags.length - rows.length} more`, "Run with --json to inspect every risk flag."]);
   }
 
@@ -80,18 +78,15 @@ function renderRiskFlagTable(flags: RiskFlag[]): string[] {
 
 function renderTable(headers: TableRow, rows: TableRow[], widths: number[]): string[] {
   const border = `+${widths.map((width) => "-".repeat(width + 2)).join("+")}+`;
-  const lines = [
-    border,
-    renderTableLine(headers, widths),
-    border
-  ];
+  const renderLine = (cells: TableRow) => `| ${cells.map((cell, index) => cell.padEnd(widths[index])).join(" | ")} |`;
+  const lines = [border, renderLine(headers), border];
 
   for (const row of rows) {
-    const cells = row.map((cell, index) => wrapCell(cell, widths[index] ?? 20));
+    const cells = row.map((cell, index) => wrapCell(cell, widths[index]));
     const height = Math.max(...cells.map((cell) => cell.length));
 
     for (let rowIndex = 0; rowIndex < height; rowIndex += 1) {
-      lines.push(renderTableLine(cells.map((cell) => cell[rowIndex] ?? ""), widths));
+      lines.push(renderLine(cells.map((cell) => cell[rowIndex] ?? "")));
     }
   }
 
@@ -99,34 +94,23 @@ function renderTable(headers: TableRow, rows: TableRow[], widths: number[]): str
   return lines;
 }
 
-function renderTableLine(cells: TableRow, widths: number[]): string {
-  return `| ${cells.map((cell, index) => sanitizeForTerminal(cell).padEnd(widths[index] ?? 20)).join(" | ")} |`;
-}
-
 function wrapCell(value: string, width: number): string[] {
-  const words = sanitizeForTerminal(value).trim().split(/\s+/).filter(Boolean);
+  const words = sanitizeForTerminal(value).match(/\S+/g) ?? [];
   const lines: string[] = [];
   let current = "";
 
   for (const word of words) {
-    if (word.length > width) {
-      if (current) {
-        lines.push(current);
-        current = "";
-      }
+    if (current && current.length + 1 + word.length > width) {
+      lines.push(current);
+      current = "";
+    }
 
+    if (word.length > width) {
       for (let index = 0; index < word.length; index += width) {
         lines.push(word.slice(index, index + width));
       }
-      continue;
-    }
-
-    const next = current ? `${current} ${word}` : word;
-    if (next.length > width) {
-      lines.push(current);
-      current = word;
     } else {
-      current = next;
+      current = current ? `${current} ${word}` : word;
     }
   }
 

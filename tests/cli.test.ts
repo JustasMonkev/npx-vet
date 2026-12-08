@@ -161,6 +161,21 @@ describe("cli", () => {
     expect(calls.runDelegatedCommand).toEqual([]);
   });
 
+  it.each([
+    ["interactive", []],
+    ["auto-approved", ["--yes"]],
+    ["dry run", ["--dry-run"]]
+  ])("blocks %s execution when no bin was selected", async (_mode, flags) => {
+    const output = createOutput();
+    const command = ["npm", "exec", "--yes", "--package", "demo@1.0.0"];
+    const { calls, runtime } = createRuntime(reportWithRisk("low", command, ["alpha", "beta"]), true);
+
+    expect(await main([...flags, "demo", "--", "--version"], output, runtime)).toBe(2);
+    expect(output.stderr).toContain("could not select an executable bin");
+    expect(calls.confirm).toEqual([]);
+    expect(calls.runDelegatedCommand).toEqual([]);
+  });
+
   it("runs the delegated command after confirmation", async () => {
     const output = createOutput();
     const delegatedCommand = ["npm", "exec", "--yes", "--package", "demo@1.0.0", "--", "demo"];

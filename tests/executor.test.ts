@@ -135,6 +135,21 @@ describe("buildNpmExecCommand", () => {
     ]);
   });
 
+  it("uses the declared bin instead of a property inherited by the bin map", () => {
+    const command = buildNpmExecCommand({
+      packageName: "@scope/constructor",
+      selectedVersion: "1.0.0",
+      selectedManifest: {
+        name: "@scope/constructor",
+        version: "1.0.0",
+        bin: { cli: "cli.js" }
+      },
+      targetArgs: ["--help"]
+    });
+
+    expect(command).toEqual(["npm", "exec", "--yes", "--package", "@scope/constructor@1.0.0", "--", "cli", "--help"]);
+  });
+
   it("rejects empty delegated commands", async () => {
     await expect(runDelegatedCommand([])).rejects.toThrow("Cannot execute an empty delegated command");
   });
